@@ -22,6 +22,10 @@ on:
         required: false
         type: boolean
         default: true
+      pack_builtzygisk:
+        required: false
+        type: boolean
+        default: true
       use_cache:
         required: false
         type: boolean
@@ -47,7 +51,18 @@ jobs:
         if: inputs.pack_lkm && !inputs.repack_lkm
         run: |
           cp aarch64-android*-lkm/*_kernelsu.ko ./userspace/ksud/bin/aarch64/
+          cp aarch64-android*-lkm/*_nomount.ko ./userspace/ksud/bin/aarch64/
           cp x86_64-android*-lkm/*_kernelsu.ko ./userspace/ksud/bin/x86_64/
+          cp x86_64-android*-lkm/*_nomount.ko ./userspace/ksud/bin/x86_64/
+
+          for bindir in aarch64 x86_64; do
+            kernelsu=$(find "userspace/ksud/bin/$bindir" -name '*_kernelsu.ko' -printf '%f\n' | sed 's/_kernelsu\.ko$//' | sort)
+            nomount=$(find "userspace/ksud/bin/$bindir" -name '*_nomount.ko' -printf '%f\n' | sed 's/_nomount\.ko$//' | sort)
+            echo "$bindir kernelsu: $kernelsu"
+            echo "$bindir nomount: $nomount"
+            test -n "$kernelsu"
+            test "$kernelsu" = "$nomount"
+          done
 
       - name: Download ksuinit artifacts
         if: inputs.pack_ksuinit
@@ -62,6 +77,29 @@ jobs:
           mv ksuinit-x86_64/ksuinit ./userspace/ksud/bin/x86_64/
           mv ksuinit-riscv64/ksuinit ./userspace/ksud/bin/riscv64/
           mv ksuinit-armv7/ksuinit ./userspace/ksud/bin/arm/
+
+      - name: Download BuiltZygisk artifacts
+        if: ${{ inputs.pack_builtzygisk }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: builtzygisk-*
+
+      - name: Prepare BuiltZygisk
+        if: ${{ inputs.pack_builtzygisk }}
+        run: |
+          set -eux
+          for arch in aarch64 arm x86_64 riscv64; do
+            src="builtzygisk-$arch"
+            if [ ! -d "$src" ]; then
+              echo "::error::missing $src artifact"
+              exit 1
+            fi
+            if [ -d "$src/$arch" ]; then
+              src="$src/$arch"
+            fi
+            cp -rf "$src"/. "./userspace/ksud/bin/$arch/"
+            echo "packed $arch: $(ls "$PWD/userspace/ksud/bin/$arch" | tr '\n' ' ')"
+          done
 
       - name: Setup Rust toolchain
         if: ${{ inputs.target != 'riscv64-linux-android' }}

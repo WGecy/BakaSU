@@ -21,6 +21,7 @@ internal fun LegacyPreferences.appPreferences() = AppPreferences(
     simpleMode = this["is_simple_mode"] as? Boolean ?: false,
     showNavigationBarBadge = this["show_navigation_bar_badge"] as? Boolean ?: true,
     showHomeCardIcons = this["show_home_card_icons"] as? Boolean ?: false,
+    isHideLinkCard = this["is_hide_link_card"] as? Boolean ?: false,
     sortStarsFirst = this["module_repo_sort_star_first"] as? Boolean ?: false,
     autoExitAfterFlash = this["auto_exit_after_flash"] as? Boolean ?: false,
     sulogFilters = (this["sulog_filters"] as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty(),

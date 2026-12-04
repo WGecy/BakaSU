@@ -17,10 +17,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.bakasu.bakasu.data.count.CountRepository
+import org.bakasu.bakasu.data.kernel.BuiltinZygiskRepository
+import org.bakasu.bakasu.data.kernel.FolkMountRepository
 import org.bakasu.bakasu.data.module.ModuleRepository
 import org.bakasu.bakasu.data.packageinfo.SuperUserRepository
 import org.bakasu.bakasu.data.shell.KsuCliRepository
 import org.bakasu.bakasu.data.system.HomeStateRepository
+import org.bakasu.bakasu.domain.model.FolkMountProvider
 import org.bakasu.bakasu.domain.model.HomeDashboardState
 import org.bakasu.bakasu.domain.model.HomeSystemInfo
 import org.bakasu.bakasu.domain.model.ManagerUpdateChannel
@@ -42,6 +45,7 @@ sealed interface HomeUiAction {
     data class SetSimpleMode(val enabled: Boolean) : HomeUiAction
     data class SetNavigationBarBadge(val enabled: Boolean) : HomeUiAction
     data class SetHomeCardIcons(val enabled: Boolean) : HomeUiAction
+    data class SetHideLinkCard(val enabled: Boolean) : HomeUiAction
     data class Reboot(val reason: String) : HomeUiAction
 }
 
@@ -55,6 +59,8 @@ class HomeViewModel(
     moduleRepository: ModuleRepository,
     private val countRepository: CountRepository,
     private val ksuCliRepository: KsuCliRepository,
+    private val builtinZygiskRepository: BuiltinZygiskRepository,
+    private val folkMountRepository: FolkMountRepository,
     private val checkManagerUpdate: CheckManagerUpdateUseCase,
     private val getKernelStatus: GetKernelStatusUseCase,
     private val getManagerRuntimeInfo: GetManagerRuntimeInfoUseCase,
@@ -85,7 +91,7 @@ class HomeViewModel(
             systemInfo = homeState.systemInfo.copy(
                 moduleCount = moduleCount,
                 superuserCount = superuserCount,
-                zygiskImplement = ksuCliRepository.getZygiskImplement(),
+                zygiskImplement = builtinZygiskRepository.implementationLabel(),
                 metaModuleImplement = ksuCliRepository.getMetaModuleImplement(),
             ),
         )
@@ -137,9 +143,11 @@ class HomeViewModel(
                     }
                     val managers = async { getManagerRuntimeInfo() }
                     val susfs = async { getSuSFSStatus() }
+                    val mount = async { resolveHomeMount() }
                     val basicInfo = basic.await()
                     val managerInfo = managers.await()
                     val susfsInfo = susfs.await()
+                    val mountSnapshot = mount.await()
                     homeStateRepository.update { current ->
                         current.copy(
                             systemInfo = HomeSystemInfo(
@@ -161,6 +169,8 @@ class HomeViewModel(
                             ),
                             isInitialDataLoaded = true,
                             isExtendedDataLoaded = true,
+                            mountProvider = mountSnapshot?.first,
+                            mountMetamoduleId = mountSnapshot?.second,
                         )
                     }
                 } catch (error: CancellationException) {
@@ -175,6 +185,15 @@ class HomeViewModel(
             }
         }.also { refreshJob = it }
     }
+
+    private suspend fun resolveHomeMount(): Pair<FolkMountProvider?, String?>? {
+        if (folkMountRepository.refresh().isFailure) return null
+        val state = folkMountRepository.state.value
+        if (state.readFailed) return null
+        val status = state.status ?: return null
+        return status.effectiveProvider to status.metamoduleId
+    }
+
     fun handleSimpleModeChange(enabled: Boolean) {
         updatePreferences { it.copy(simpleMode = enabled) }
         applyUserSettings()
@@ -190,6 +209,11 @@ class HomeViewModel(
         applyUserSettings()
     }
 
+    fun handleHideLinkCardChange(enabled: Boolean) {
+        updatePreferences { it.copy(isHideLinkCard = enabled) }
+        applyUserSettings()
+    }
+
     fun dispatch(action: HomeUiAction) {
         when (action) {
             HomeUiAction.AwaitInitialData -> viewModelScope.launch { awaitInitialData() }
@@ -201,6 +225,8 @@ class HomeViewModel(
             is HomeUiAction.SetNavigationBarBadge -> handleNavigationBarBadgeChange(action.enabled)
 
             is HomeUiAction.SetHomeCardIcons -> handleHomeCardIconsChange(action.enabled)
+
+            is HomeUiAction.SetHideLinkCard -> handleHideLinkCardChange(action.enabled)
 
             is HomeUiAction.Reboot -> viewModelScope.launch {
                 reboot(action.reason).onFailure {
@@ -256,6 +282,7 @@ class HomeViewModel(
                 isSimpleMode = preferences.simpleMode,
                 showNavigationBarBadge = preferences.showNavigationBarBadge,
                 showHomeCardIcons = preferences.showHomeCardIcons,
+                isHideLinkCard = preferences.isHideLinkCard,
             )
         }
     }

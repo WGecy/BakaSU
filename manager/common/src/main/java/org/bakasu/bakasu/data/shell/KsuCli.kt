@@ -38,6 +38,12 @@ class KsuCliRepository(context: Context) {
     private companion object {
         const val TAG = "KsuCli"
         val MODULE_ID_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9._-]+$")
+
+        /** BakaSU and WGecy signatures from kernel/manager/manager_sign.h. */
+        val KNOWN_OFFICIAL_SIGNATURES = setOf(
+            "size: 0x377, hash: d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64",
+            "size: 0x32a, hash: 9abde89ef090198b0e5c5004110f223a3f59f5f238ac69770739feb9ef462d49",
+        )
     }
 
     private val nativeLibraryDir = context.applicationInfo.nativeLibraryDir
@@ -124,7 +130,7 @@ class KsuCliRepository(context: Context) {
         ShellUtils.fastCmdResult(getRootShell(globalMnt), "${getKsuDaemonPath()} $args")
     }
 
-    private fun shellQuote(value: String): String = "'${value.replace("'", "'\"'\"'")}'"
+    internal fun shellQuote(value: String): String = "'${value.replace("'", "'\"'\"'")}'"
 
     data class DynamicManagerCliConfig(
         val size: Int = 0,
@@ -173,8 +179,7 @@ class KsuCliRepository(context: Context) {
         val out = shell.newJob()
             .add("${getKsuDaemonPath()} debug get-sign ${shellQuote(packageResourcePath)}")
             .to(ArrayList<String>(), null).exec().out
-        out.firstOrNull()?.trim()
-            .orEmpty() == "size: 0x377, hash: d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64"
+        out.firstOrNull()?.trim().orEmpty() in KNOWN_OFFICIAL_SIGNATURES
     }
 
     suspend fun getFeatureStatus(feature: String): String = withContext(Dispatchers.IO) {
