@@ -1,6 +1,6 @@
 pub mod magica;
 
-use std::{process::Command, time::Instant};
+use std::{path::Path, process::Command, time::Instant};
 
 use anyhow::{Context, Result};
 use log::{info, warn};
@@ -9,7 +9,7 @@ use rustix::cstr;
 use crate::{
     android::{
         dynamic_manager, init_event,
-        module::{ScriptWait, handle_updated_modules, metamodule, prune_modules},
+        module::{ScriptWait, handle_updated_modules, prune_modules},
         restorecon, utils,
     },
     assets, defs,
@@ -82,6 +82,9 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
     // will be blocked by SELinux because its fsec->sid is still u:r:su:s0 instead of u:r:ksu:s0.
     utils::reset_std()?;
 
+    // Late-load inherits the caller's mount namespace, so switch to init's.
+    utils::switch_mnt_ns(1).context("Failed to switch to init mount namespace")?;
+
     utils::umask(0);
 
     if let Err(e) = crate::android::module::module_config::clear_all_temp_configs() {
@@ -121,6 +124,12 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
     }
 
     // 8. Execute late-load stage scripts with a shared boot deadline
+    if let Err(e) = crate::android::builtin_zygisk::apply_sepolicy() {
+        warn!("late-load: apply builtin zygisk sepolicy failed: {e}");
+    }
+    if let Err(e) = crate::android::builtin_zygisk::bootstrap() {
+        warn!("late-load: bootstrap builtin zygisk failed: {e}");
+    }
     let wait = ScriptWait::Until(Instant::now() + defs::BOOT_STAGE_TIMEOUT);
     init_event::run_stage("late-load", wait);
 
@@ -129,9 +138,12 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
         warn!("load system.prop failed: {e}");
     }
 
-    // 10. Execute metamodule mount script (OverlayFS)
-    if let Err(e) = metamodule::exec_mount_script(defs::MODULE_DIR) {
-        warn!("execute metamodule mount failed: {e}");
+    // 10. Mount the modules with the selected provider
+    if let Err(e) = crate::magic_mount::mount_selected_provider() {
+        warn!("folk mount failed: {e:#}");
+    }
+    if let Err(e) = crate::mount_guard::clear_if_ours(Path::new(defs::MOUNT_INFLIGHT)) {
+        warn!("folk mount: could not clear the injection record: {e:#}");
     }
     // 11. Execute dynamic manager booted load
     if let Err(e) = dynamic_manager::booted_load() {
@@ -140,6 +152,9 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
 
     // 12. Execute post-mount stage scripts (blocking)
     init_event::run_stage("post-mount", wait);
+    if let Err(e) = crate::android::builtin_zygisk::rearm() {
+        warn!("late-load: rearm builtin zygisk failed: {e}");
+    }
 
     // 13. Execute service stage scripts (non-blocking)
     init_event::run_stage("service", ScriptWait::NoWait);
