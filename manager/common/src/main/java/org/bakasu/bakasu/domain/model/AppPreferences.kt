@@ -11,6 +11,7 @@ data class AppPreferences(
     val simpleMode: Boolean = false,
     val showNavigationBarBadge: Boolean = true,
     val showHomeCardIcons: Boolean = false,
+    val isHideLinkCard: Boolean = false,
     val sortStarsFirst: Boolean = false,
     val autoExitAfterFlash: Boolean = false,
     val sulogFilters: Set<String> = emptySet(),

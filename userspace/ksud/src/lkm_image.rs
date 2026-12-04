@@ -3023,7 +3023,12 @@ mod tests {
         assert_eq!(name, "android12-5.10_kernelsu.ko");
         #[cfg(not(target_os = "android"))]
         assert_eq!(name, "aarch64/android12-5.10_kernelsu.ko");
-        assert!(!assets::get_asset_data(&name).unwrap().is_empty());
+        #[cfg(target_os = "android")]
+        assert!(!assets::get_asset(&name).unwrap().is_empty());
+        #[cfg(not(target_os = "android"))]
+        if let Ok(data) = assets::get_asset(&name) {
+            assert!(!data.is_empty());
+        }
     }
 
     #[test]

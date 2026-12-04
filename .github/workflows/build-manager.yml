@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/build-manager.yml'
       - '.github/workflows/build-lkm.yml'
+      - '.github/workflows/builtzygisk.yml'
       - '.github/workflows/ddk-lkm.yml'
       - '.github/workflows/ksud.yml'
       - '.github/workflows/ksuinit.yml'
@@ -14,6 +15,9 @@ on:
       - 'manager/**'
       - 'kernel/**'
       - 'userspace/**'
+      - 'external/BuiltZygisk'
+      - 'external/BuiltZygisk/**'
+      - '.gitmodules'
       - 'scripts/ksubot.py'
   pull_request:
   workflow_call:
@@ -85,8 +89,11 @@ jobs:
   build-ksuinit:
     uses: ./.github/workflows/ksuinit.yml
 
+  build-builtzygisk:
+    uses: ./.github/workflows/builtzygisk.yml
+
   build-ksud:
-    needs: build-ksuinit
+    needs: [build-ksuinit, build-builtzygisk]
     strategy:
       matrix:
         target:
@@ -101,6 +108,7 @@ jobs:
       os: ${{ matrix.os }}
       pack_lkm: false
       repack_lkm: ${{ matrix.target != 'riscv64-linux-android' }}
+      pack_builtzygisk: true
 
   repack-ksud:
     needs: [build-ksud, build-lkm]

@@ -84,8 +84,12 @@ mod android {
 
     pub fn ensure_binaries(ignore_if_exist: bool) -> anyhow::Result<()> {
         for file in Asset::iter() {
-            if file == "ksuinit" || file == "waitsys" || file.ends_with(".ko") {
-                // don't extract internal executables and kernel modules
+            if file == "ksuinit"
+                || file == "waitsys"
+                || file.ends_with(".ko")
+                || file.starts_with("zygisk")
+                || file.starts_with("libzygisk")
+            {
                 continue;
             }
             let path = format!("{BINARY_DIR}{file}");
@@ -159,6 +163,8 @@ struct Asset;
 struct Asset;
 
 const LKM_SUFFIX: &str = "_kernelsu.ko";
+#[cfg(all(target_os = "android", feature = "repack-lkm"))]
+const NOMOUNT_SUFFIX: &str = "_nomount.ko";
 
 #[cfg(all(target_os = "android", feature = "repack-lkm"))]
 fn repacked_lkms() -> Result<Option<zip::ZipArchive<std::fs::File>>> {
@@ -204,7 +210,7 @@ pub fn list_supported_kmi() -> Result<Vec<String>> {
 
 pub fn get_asset(name: &str) -> Result<std::borrow::Cow<'static, [u8]>> {
     #[cfg(all(target_os = "android", feature = "repack-lkm"))]
-    if name.ends_with(LKM_SUFFIX)
+    if (name.ends_with(LKM_SUFFIX) || name.ends_with(NOMOUNT_SUFFIX))
         && let Some(mut archive) = repacked_lkms()?
     {
         use std::io::Read;

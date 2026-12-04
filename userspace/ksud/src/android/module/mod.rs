@@ -156,6 +156,11 @@ pub fn foreach_module(
             continue;
         }
 
+        if module_type == Active && crate::android::builtin_zygisk::suppresses_module_dir(&path) {
+            info!("{} is suppressed by built-in zygisk, skip", path.display());
+            continue;
+        }
+
         f(&path)?;
     }
 
@@ -188,6 +193,8 @@ pub enum ScriptWait {
     NoWait,
     Forever,
     Until(Instant),
+    /// Like `Until`, but a timeout or a non-zero exit fails the call.
+    UntilChecked(Instant),
 }
 
 struct SigchldBlock {
@@ -210,12 +217,13 @@ impl SigchldBlock {
         Ok(Self { set, previous })
     }
 
-    fn wait_until(&self, pid: libc::pid_t, deadline: Instant) -> std::io::Result<bool> {
+    fn wait_until(&self, pid: libc::pid_t, deadline: Instant) -> std::io::Result<Option<i32>> {
+        let mut status: libc::c_int = 0;
         loop {
             // Only reap the script being waited for. Other children can also send SIGCHLD.
-            let result = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            let result = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
             if result == pid {
-                return Ok(true);
+                return Ok(Some(status));
             }
             if result < 0 {
                 let error = std::io::Error::last_os_error();
@@ -227,13 +235,12 @@ impl SigchldBlock {
 
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Ok(false);
+                return Ok(None);
             }
             let timeout = libc::timespec {
                 tv_sec: remaining.as_secs() as libc::time_t,
                 tv_nsec: remaining.subsec_nanos() as libc::c_long,
             };
-            // SIGCHLD stays blocked between waitpid and sigtimedwait to avoid lost wakeups.
             if unsafe {
                 libc::sigtimedwait(
                     &raw const self.set,
@@ -244,7 +251,7 @@ impl SigchldBlock {
             {
                 let error = std::io::Error::last_os_error();
                 match error.raw_os_error() {
-                    Some(libc::EAGAIN) => return Ok(false),
+                    Some(libc::EAGAIN) => return Ok(None),
                     Some(libc::EINTR) => {}
                     _ => return Err(error),
                 }
@@ -323,6 +330,7 @@ pub fn exec_script_with<T: AsRef<Path>>(
 
     let sigchld = SigchldBlock::block().context("Failed to block SIGCHLD")?;
     let original_sigmask = sigchld.previous;
+    let use_init_pgrp = !matches!(wait, ScriptWait::UntilChecked(_));
     let mut command = Command::new(assets::BUSYBOX_PATH);
     unsafe {
         command.pre_exec(move || {
@@ -334,7 +342,7 @@ pub fn exec_script_with<T: AsRef<Path>>(
             {
                 return Err(std::io::Error::last_os_error());
             }
-            detach_process_group(true);
+            detach_process_group(use_init_pgrp);
             // ignore the error?
             switch_cgroups();
             Ok(())
@@ -353,11 +361,47 @@ pub fn exec_script_with<T: AsRef<Path>>(
         ScriptWait::Until(deadline) => command.spawn().and_then(|child| {
             // Once the shared deadline has passed, launch later scripts without waiting.
             if deadline > Instant::now()
-                && !sigchld.wait_until(child.id() as libc::pid_t, deadline)?
+                && sigchld
+                    .wait_until(child.id() as libc::pid_t, deadline)?
+                    .is_none()
             {
                 warn!("Timed out waiting for script: {}", path.as_ref().display());
             }
             Ok(())
+        }),
+        ScriptWait::UntilChecked(deadline) => command.spawn().and_then(|child| {
+            let pid = child.id() as libc::pid_t;
+            match sigchld.wait_until(pid, deadline)? {
+                Some(status) if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 => Ok(()),
+                Some(status) if libc::WIFSIGNALED(status) => Err(std::io::Error::other(format!(
+                    "killed by signal {}",
+                    libc::WTERMSIG(status)
+                ))),
+                Some(status) => Err(std::io::Error::other(format!(
+                    "exited with status {}",
+                    libc::WEXITSTATUS(status)
+                ))),
+                None => {
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                    let mut status = 0;
+                    loop {
+                        let result = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+                        if result >= 0 {
+                            break;
+                        }
+                        let error = std::io::Error::last_os_error();
+                        if error.raw_os_error() != Some(libc::EINTR) {
+                            break;
+                        }
+                    }
+                    Err(std::io::Error::other(
+                        "did not finish before the stage deadline",
+                    ))
+                }
+            }
         }),
     };
     result.map_err(|e| anyhow!("Failed to exec {}: {e}", path.as_ref().display()))
@@ -735,6 +779,8 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     // Check if this module is a metamodule
     let is_metamodule = metamodule::is_metamodule(&module_prop);
 
+    crate::nomount::guard_metamodule_install(is_metamodule)?;
+
     // Check if it's safe to install regular module
     if !is_metamodule
         && let Err(is_disabled) = metamodule::check_install_safety()
@@ -1101,13 +1147,13 @@ fn list_module(path: &str) -> Vec<HashMap<String, String>> {
             }
         }
 
-        // Add enabled, update, remove, web, action flags
         let enabled = !path.join(defs::DISABLE_FILE_NAME).exists();
         let update = path.join(defs::UPDATE_FILE_NAME).exists();
         let remove = path.join(defs::REMOVE_FILE_NAME).exists();
         let web = path.join(defs::MODULE_WEB_DIR).exists();
         let action = path.join(defs::MODULE_ACTION_SH).exists();
         let need_mount = path.join("system").exists() && !path.join("skip_mount").exists();
+        crate::android::builtin_zygisk::decorate_module_props(&mut module_prop_map);
 
         module_prop_map.insert("enabled".to_owned(), enabled.to_string());
         module_prop_map.insert("update".to_owned(), update.to_string());

@@ -38,6 +38,7 @@ static apk_sign_key_t apk_sign_keys[] = {
 #ifdef EXPECTED_PR_BUILD_SIZE
     { EXPECTED_PR_BUILD_SIZE, EXPECTED_PR_BUILD_HASH }, // PR build random hash
 #endif
+    { EXPECTED_SIZE_WGECY, EXPECTED_HASH_WGECY }, /* WGecy/BakaSU release-key */
 #ifdef CONFIG_KSU_MULTI_MANAGER_SUPPORT
     { EXPECTED_SIZE_OFFICIAL, EXPECTED_HASH_OFFICIAL }, // tiann/KernelSU
     { EXPECTED_SIZE_KOWX712, EXPECTED_HASH_KOWX712 }, // KOWX712/KernelSU

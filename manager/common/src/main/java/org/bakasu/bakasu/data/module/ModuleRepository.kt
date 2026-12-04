@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.bakasu.bakasu.data.kernel.FolkMountRepository
 import org.bakasu.bakasu.data.network.LocalNetworkPermissionRequiredException
 import org.bakasu.bakasu.data.network.NetworkRequestRepository
 import org.bakasu.bakasu.data.network.NetworkStatusRepository
@@ -28,6 +29,7 @@ class ModuleRepository(
     private val networkStatusRepository: NetworkStatusRepository,
     private val networkRequestRepository: NetworkRequestRepository,
     private val ksuCliRepository: KsuCliRepository,
+    private val folkMountRepository: FolkMountRepository,
     private val device: ManagerDevice,
 ) {
     private val refreshMutex = Mutex()
@@ -186,11 +188,14 @@ class ModuleRepository(
                 webUiIconPath = value.optString("webuiIcon").takeIf(String::isNotBlank),
                 dirId = value.optString("dir_id", id),
                 moduleUpdate = null,
+                zygisk = value.getBooleanCompat("zygisk"),
+                suppressedByBuiltin = value.getBooleanCompat("suppressed_by_builtin"),
             )
         }
     }
 
     private fun getMetaModuleStatus(): MetaModuleStatus {
+        if (folkMountRepository.isBuiltInMountEngine()) return MetaModuleStatus.ACTIVE
         val directory = "/data/adb/metamodule"
         return when {
             !SuFile.open("$directory/module.prop").exists() -> MetaModuleStatus.MISSING

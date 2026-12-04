@@ -274,28 +274,24 @@ pub fn exec_mount_script(module_dir: &str) -> Result<()> {
 
     info!("Executing mount script for metamodule");
 
-    let mut command = Command::new(assets::BUSYBOX_PATH);
-    command
-        .args(["sh", mount_script.to_str().unwrap()])
-        .envs(crate::android::module::get_common_script_envs(
-            get_metamodule_id().as_deref(),
+    let logs = if fs::exists(defs::METAMODULE_DEBUG)? {
+        Some((
+            File::create(format!("{}.out.log", defs::METAMODULE_MOUNT_SCRIPT_LOG))?,
+            File::create(format!("{}.err.log", defs::METAMODULE_MOUNT_SCRIPT_LOG))?,
         ))
-        .env("MODULE_DIR", module_dir);
-
-    if fs::exists(defs::METAMODULE_DEBUG)? {
-        command
-            .stdout(File::open(format!(
-                "{}.out.log",
-                defs::METAMODULE_MOUNT_SCRIPT_LOG
-            ))?)
-            .stderr(File::open(format!(
-                "{}.err.log",
-                defs::METAMODULE_MOUNT_SCRIPT_LOG
-            ))?);
-    }
-    let result = command.status()?;
-
-    ensure!(result.success(), "Metamodule mount script failed");
+    } else {
+        None
+    };
+    module::exec_script_with(
+        &mount_script,
+        ScriptWait::UntilChecked(std::time::Instant::now() + defs::BOOT_STAGE_TIMEOUT),
+        move |command| {
+            command.env("MODULE_DIR", module_dir);
+            if let Some((stdout, stderr)) = logs {
+                command.stdout(stdout).stderr(stderr);
+            }
+        },
+    )?;
 
     info!("Metamodule mount script executed successfully");
     Ok(())

@@ -36,6 +36,12 @@ fn request_fastbootd_reboot() -> bool {
     true
 }
 
+fn builtin_zygisk_step(step: &str, action: impl FnOnce() -> Result<()>) {
+    if let Err(e) = action() {
+        warn!("built-in Zygisk {step} failed: {e}");
+    }
+}
+
 pub fn on_post_fs_data() -> Result<()> {
     if let Err(e) = ksucalls::ensure_uapi_version_matched() {
         error!("{e:#}, skip on_post_fs_data");
@@ -79,8 +85,6 @@ pub fn on_post_fs_data() -> Result<()> {
             warn!("set dynamic manager failed: {e}");
         }
     }
-
-    let module_dir = defs::MODULE_DIR;
 
     assets::ensure_binaries(true).with_context(|| "Failed to extract bin assets")?;
 
@@ -135,6 +139,9 @@ pub fn on_post_fs_data() -> Result<()> {
     // Load susfs config entries that must capture metadata before mounts/overlays.
     crate::android::susfs::init_event::on_post_fs_data();
 
+    builtin_zygisk_step("cleanup", crate::android::builtin_zygisk::cleanup_disabled);
+    builtin_zygisk_step("bootstrap", crate::android::builtin_zygisk::bootstrap);
+
     // execute metamodule post-fs-data script first (priority)
     if let Err(e) = metamodule::exec_stage_script("post-fs-data", wait) {
         warn!("exec metamodule post-fs-data script failed: {e}");
@@ -150,9 +157,8 @@ pub fn on_post_fs_data() -> Result<()> {
         warn!("load system.prop failed: {e}");
     }
 
-    // execute metamodule mount script
-    if let Err(e) = metamodule::exec_mount_script(module_dir) {
-        warn!("execute metamodule mount failed: {e}");
+    if let Err(e) = crate::magic_mount::mount_selected_provider() {
+        warn!("folk mount failed: {e:#}");
     }
 
     // Load umount config and apply to kernel
@@ -214,6 +220,7 @@ pub fn on_services() {
     }
 
     info!("on_services triggered!");
+    builtin_zygisk_step("monitor", crate::android::builtin_zygisk::ensure_monitor);
     run_stage("service", ScriptWait::NoWait);
 }
 
@@ -224,7 +231,16 @@ pub fn on_boot_completed() {
     }
 
     ksucalls::report_boot_complete();
+
+    if !crate::magic_mount::runtime_failed()
+        && let Err(e) = crate::mount_guard::clear_if_ours(Path::new(defs::MOUNT_INFLIGHT))
+    {
+        warn!("folk mount: could not clear the injection record: {e:#}");
+    }
+
     info!("on_boot_completed triggered!");
+
+    builtin_zygisk_step("arm", crate::android::builtin_zygisk::ensure_armed);
 
     crate::android::preinit::on_boot_completed();
 
