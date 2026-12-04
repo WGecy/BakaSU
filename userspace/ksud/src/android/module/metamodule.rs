@@ -213,8 +213,10 @@ fn check_metamodule_script(script_name: &str) -> Option<PathBuf> {
     let metamodule_path = get_metamodule_path()?;
 
     // Check if metamodule is disabled
-    if metamodule_path.join(defs::DISABLE_FILE_NAME).exists() {
-        info!("Metamodule is disabled, skipping {script_name}");
+    if metamodule_path.join(defs::DISABLE_FILE_NAME).exists()
+        || metamodule_path.join(defs::REMOVE_FILE_NAME).exists()
+    {
+        info!("Metamodule is disabled or removed, skipping {script_name}");
         return None;
     }
 
@@ -246,11 +248,11 @@ pub fn exec_metauninstall_script(module_id: &str) -> Result<()> {
         .env("MODULE_ID", module_id);
     if fs::exists(defs::METAMODULE_DEBUG)? {
         command
-            .stdout(File::open(format!(
+            .stdout(File::create(format!(
                 "{}.out.log",
                 defs::METAMODULE_METAUNINSTALL_SCRIPT_LOG
             ))?)
-            .stderr(File::open(format!(
+            .stderr(File::create(format!(
                 "{}.err.log",
                 defs::METAMODULE_METAUNINSTALL_SCRIPT_LOG
             ))?);
@@ -267,38 +269,34 @@ pub fn exec_metauninstall_script(module_id: &str) -> Result<()> {
 }
 
 /// Execute metamodule mount script
-pub fn exec_mount_script(module_dir: &str) -> Result<()> {
+pub fn exec_mount_script(module_dir: &str) -> Result<bool> {
     let Some(mount_script) = check_metamodule_script(defs::METAMODULE_MOUNT_SCRIPT) else {
-        return Ok(());
+        return Ok(false);
     };
 
     info!("Executing mount script for metamodule");
 
-    let mut command = Command::new(assets::BUSYBOX_PATH);
-    command
-        .args(["sh", mount_script.to_str().unwrap()])
-        .envs(crate::android::module::get_common_script_envs(
-            get_metamodule_id().as_deref(),
+    let logs = if fs::exists(defs::METAMODULE_DEBUG)? {
+        Some((
+            File::create(format!("{}.out.log", defs::METAMODULE_MOUNT_SCRIPT_LOG))?,
+            File::create(format!("{}.err.log", defs::METAMODULE_MOUNT_SCRIPT_LOG))?,
         ))
-        .env("MODULE_DIR", module_dir);
-
-    if fs::exists(defs::METAMODULE_DEBUG)? {
-        command
-            .stdout(File::open(format!(
-                "{}.out.log",
-                defs::METAMODULE_MOUNT_SCRIPT_LOG
-            ))?)
-            .stderr(File::open(format!(
-                "{}.err.log",
-                defs::METAMODULE_MOUNT_SCRIPT_LOG
-            ))?);
-    }
-    let result = command.status()?;
-
-    ensure!(result.success(), "Metamodule mount script failed");
+    } else {
+        None
+    };
+    module::exec_script_with(
+        &mount_script,
+        ScriptWait::UntilChecked(std::time::Instant::now() + defs::BOOT_STAGE_TIMEOUT),
+        move |command| {
+            command.env("MODULE_DIR", module_dir);
+            if let Some((stdout, stderr)) = logs {
+                command.stdout(stdout).stderr(stderr);
+            }
+        },
+    )?;
 
     info!("Metamodule mount script executed successfully");
-    Ok(())
+    Ok(true)
 }
 
 /// Execute metamodule script for a specific stage

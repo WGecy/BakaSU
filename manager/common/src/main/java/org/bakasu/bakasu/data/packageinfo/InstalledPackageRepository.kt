@@ -41,6 +41,8 @@ class InstalledPackageRepository(
                         uid = appInfo?.uid ?: -1,
                         apkPath = appInfo?.sourceDir.orEmpty(),
                         nativeLibraryDir = appInfo?.nativeLibraryDir,
+                        firstInstallTime = packageInfo.firstInstallTime,
+                        lastUpdateTime = packageInfo.lastUpdateTime,
                     )
                 }
             }

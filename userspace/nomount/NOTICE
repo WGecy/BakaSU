@@ -1,0 +1,7 @@
+NoMount
+https://github.com/maxsteeel/nomount
+Upstream revision: 950d2ca6193d26fcd460e39397c31758e04d06ae (v2.4.0, protocol v24)
+Copyright (C) maxsteeel and NoMount contributors
+
+kernel/ files are unmodified upstream sources under GPL-2.0 (see kernel/LICENSE).
+build-lkm.sh is GPL-2.0-only; root LICENSE retains upstream's GPL-3.0 text.

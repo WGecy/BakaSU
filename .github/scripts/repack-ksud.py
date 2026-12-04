@@ -6,9 +6,20 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo, is_zipfile
 
 
 def repack(ksud: Path, modules: Path) -> None:
-    files = sorted(modules.glob("*_kernelsu.ko"))
-    if not files:
+    kernelsu = sorted(modules.glob("*_kernelsu.ko"))
+    if not kernelsu:
         raise ValueError(f"No kernel modules found in {modules}")
+    nomount = sorted(modules.glob("*_nomount.ko"))
+    kernelsu_kmis = {module.name.removesuffix("_kernelsu.ko") for module in kernelsu}
+    nomount_kmis = {module.name.removesuffix("_nomount.ko") for module in nomount}
+    if kernelsu_kmis != nomount_kmis:
+        missing_nomount = ", ".join(sorted(kernelsu_kmis - nomount_kmis)) or "none"
+        missing_kernelsu = ", ".join(sorted(nomount_kmis - kernelsu_kmis)) or "none"
+        raise ValueError(
+            f"Mismatched LKM sets in {modules}: missing nomount for {missing_nomount}; "
+            f"missing kernelsu for {missing_kernelsu}"
+        )
+    files = sorted(kernelsu + nomount)
     for module in files:
         if not module.stat().st_size:
             raise ValueError(f"Empty kernel module {module}")
@@ -28,7 +39,7 @@ def repack(ksud: Path, modules: Path) -> None:
         for module in files:
             if archive.read(module.name) != module.read_bytes():
                 raise ValueError(f"Failed to verify {module}")
-    print(f"Packed {len(files)} kernel modules into {ksud}")
+    print(f"Packed {len(kernelsu)} kernelsu and {len(nomount)} nomount modules into {ksud}")
 
 
 if __name__ == "__main__":

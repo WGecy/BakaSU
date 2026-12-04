@@ -9,4 +9,6 @@ data class InstalledPackageInfo(
     val uid: Int,
     val apkPath: String = "",
     val nativeLibraryDir: String? = null,
+    val firstInstallTime: Long = 0L,
+    val lastUpdateTime: Long = 0L,
 )
